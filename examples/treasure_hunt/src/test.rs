@@ -290,9 +290,9 @@ fn test_reveal_phase_with_valid_proof() {
 }
 
 #[test]
-#[should_panic]
+#[should_panic(expected = "Error(Contract, #6)")]
 fn test_invalid_reveal_value_rejected() {
-    // Tests that providing an incorrect cell value during reveal is rejected
+    // Tests that an out-of-range cell value during reveal is rejected (InvalidCellValue)
     let (env, client, player) = setup();
     env.mock_all_auths();
     let map = build_test_map(&env);
@@ -302,6 +302,6 @@ fn test_invalid_reveal_value_rejected() {
     let x = 1u32;
     let y = 0u32;
     let proof = proof_for(&env, &map, x, y);
-    // Claim wrong value
+    // Claim invalid cell value (allowed range is 0..=2)
     client.explore(&player, &x, &y, &99, &proof);
 }

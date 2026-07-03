@@ -4,7 +4,7 @@ A single-player exploration game demonstrating **hidden information** using Merk
 
 ## Status
 
-**Transitional** — uses `cougr-core = "1.1.0"` and `privacy::stable` Merkle primitives (`MerkleTree`, `SparseMerkleTree`, `verify_inclusion`, `OnChainMerkleProof`). See [battleship](../battleship/) for the canonical hidden-information reference.
+**Transitional** — uses `cougr-core = "1.1.0"` and `privacy::stable` Merkle primitives (`MerkleTree`, `SparseMerkleTree`, `Sha256MerkleProofVerifier`, `OnChainMerkleProof`). See [battleship](../battleship/) for the canonical hidden-information reference.
 
 ## The Hidden Information Pattern
 
@@ -29,9 +29,9 @@ Map Generator:
 ```
 Player:
 ├─ Moves to adjacent cell (x, y)
-├─ Submits: cell_value + MerkleProof(siblings, leaf_hash, leaf_index)
+├─ Submits: cell_value + OnChainMerkleProof (from to_on_chain_proof)
 └─ Contract:
-    ├─ verify_inclusion(proof, committed_root) → true/false
+    ├─ Sha256MerkleProofVerifier::verify(proof, committed_root) → true/false
     ├─ Applies discovery (treasure → +score, trap → -health)
     └─ Updates sparse fog-of-war via SparseMerkleTree
 ```
@@ -49,7 +49,7 @@ Use **ZK circuits** when the game logic itself must remain private — proving v
 | Function | Parameters | Description |
 |----------|-----------|-------------|
 | `init_game` | `player: Address`, `map_root: BytesN<32>`, `width: u32`, `height: u32`, `total_treasures: u32` | Initialize game with committed map root |
-| `explore` | `player: Address`, `x: u32`, `y: u32`, `cell_value: u32`, `proof: Vec<BytesN<32>>` | Explore a cell with Merkle proof |
+| `explore` | `player: Address`, `x: u32`, `y: u32`, `cell_value: u32`, `proof: OnChainMerkleProof` | Explore a cell with Merkle proof |
 | `get_state` | — | Return complete `GameState` |
 | `is_explored` | `x: u32`, `y: u32` | Check if a cell has been revealed |
 
@@ -93,10 +93,32 @@ Updated during exploration:
 ### Proven State
 
 The `explore` function verifies cell contents via Merkle inclusion:
-1. Reconstructs the leaf hash from `(x, y, cell_value)` using the same encoding as the commit phase
-2. Builds `OnChainMerkleProof` from sibling hashes and path bits
-3. Calls `verify_inclusion(&env, &proof, &map_root.root)` — rejects if proof is invalid
+1. Reconstructs the expected leaf hash from `(x, y, cell_value)` using the same encoding as the commit phase
+2. Rejects proofs whose `leaf_index` or `leaf` do not match the claimed coordinates and value
+3. Calls `Sha256MerkleProofVerifier::verify(&env, &proof, &map_root.root)` — rejects if proof is invalid
 4. Only if verification passes is the discovery applied and the cell marked explored
+
+## Migration Note (`explore` proof parameter)
+
+`cougr-core = "1.1.0"` changes the `explore()` proof argument from raw sibling hashes to the stable privacy proof type:
+
+| Before | After |
+|--------|-------|
+| `proof: Vec<BytesN<32>>` | `proof: OnChainMerkleProof` |
+
+**Before:** callers passed only Merkle sibling hashes; the contract reconstructed `path_bits`, `leaf`, and `leaf_index` internally.
+
+**After:** callers must submit a fully structured `OnChainMerkleProof` built off-chain with `privacy::stable`:
+
+```rust
+use cougr_core::privacy::stable::{MerkleTree, to_on_chain_proof};
+
+let tree = MerkleTree::from_leaves(&env, &leaves)?;
+let proof = to_on_chain_proof(&tree.proof(leaf_index)?, &env);
+client.explore(&player, &x, &y, &cell_value, &proof);
+```
+
+On-chain verification now uses `Sha256MerkleProofVerifier` from `privacy::stable` instead of ad-hoc proof assembly inside the contract.
 
 ## Cell Encoding
 
@@ -148,7 +170,7 @@ cargo test
 ### ✅ Secure
 - **Map commitment binding**: Merkle root prevents changing cell contents after init
 - **Selective reveal**: Only explored cells are revealed; unexplored cells stay hidden
-- **Proof verification**: Invalid proofs are rejected by `verify_inclusion()`
+- **Proof verification**: Invalid proofs are rejected by `Sha256MerkleProofVerifier`
 - **Adjacency enforcement**: Players can only move to adjacent cells
 
 ### ⚠️ Important
